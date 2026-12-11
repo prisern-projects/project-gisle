@@ -1,34 +1,26 @@
-// Prices dinners from live product data, builds a cheap weekly menu and the shopping list.
+// Prices dinners from this week's flyer offers (and everyday prices for the rest),
+// builds a cheap weekly menu and the shopping list.
 import { INGREDIENTS, RECIPES, parseAmount } from './recipes.js';
-import { fits } from './products.js';
-import { searchProducts } from './api.js';
 import { settings } from './store.js';
 
-// ingredient id -> products that fit it (all chains)
-let DATA = {};
+// ingredient id -> offers that fit it
+let MATCHES = {};
+let OFFERS = [];
 
-export function hasData() { return Object.keys(DATA).length > 0; }
+const words = (s) => s.toLowerCase().split(/[^a-zæøåéü0-9%]+/).filter(Boolean);
 
-export async function loadIngredients(onProgress, { force = false } = {}) {
-  const ids = Object.keys(INGREDIENTS);
-  const out = {};
-  let done = 0;
-  let firstError = null;
-  for (const id of ids) {
-    const ing = INGREDIENTS[id];
-    try {
-      const items = await searchProducts(ing.q, { force });
-      out[id] = items.filter((p) => fits(p, ing));
-    } catch (e) {
-      if (e.kind === 'nokey' || e.kind === 'auth') throw e;
-      firstError = firstError || e;
-      out[id] = [];
-    }
-    onProgress && onProgress(++done, ids.length);
-  }
-  DATA = out;
-  if (firstError && Object.values(out).every((l) => l.length === 0)) throw firstError;
-  return out;
+// A term fits a heading when a word starts or ends with it ("kyllingfilet", "jasminris", "frittgående egg").
+function hasTerm(heading, term) {
+  const t = term.toLowerCase();
+  if (t.includes(' ')) return heading.toLowerCase().includes(t);
+  return words(heading).some((w) => w === t || w.startsWith(t) || w.endsWith(t));
+}
+
+export function fits(offer, ing) {
+  const need = ing.match || [ing.q];
+  if (!need.every((w) => hasTerm(offer.title, w))) return false;
+  const all = (offer.title + ' ' + offer.desc).toLowerCase();
+  return !(ing.avoid || []).some((w) => all.includes(w.toLowerCase()));
 }
 
 function allowed(chain) {
@@ -36,41 +28,44 @@ function allowed(chain) {
   return !s.chains || s.chains.includes(chain);
 }
 
-export function chainsInData() {
-  const set = new Set();
-  Object.values(DATA).forEach((list) => list.forEach((p) => set.add(p.chain)));
-  return [...set];
+export function setOffers(offers) {
+  OFFERS = offers;
+  MATCHES = {};
+  for (const [id, ing] of Object.entries(INGREDIENTS)) MATCHES[id] = offers.filter((o) => fits(o, ing));
 }
 
-// Cost of `amount` of an ingredient in one chain, counting only what the dinner uses.
-function usedCost(products, amount, chain) {
-  let best = null;
-  for (const p of products) {
-    if (p.chain !== chain) continue;
-    let cost = null;
-    if (amount.pk) cost = p.price;
-    else if (amount.g && p.size && p.size.g) cost = (p.price / p.size.g) * amount.g;
-    else if (amount.stk && p.size && p.size.stk) cost = (p.price / p.size.stk) * amount.stk;
-    else if (amount.stk && p.size && p.size.g) cost = (p.price / p.size.g) * amount.stk * 60; // ~60 g per egg
-    if (cost != null && (!best || cost < best.cost)) best = { cost, product: p };
-  }
-  return best;
+export function hasOffers() { return OFFERS.length > 0; }
+export function offersFor(id) { return (MATCHES[id] || []).filter((o) => allowed(o.chain)); }
+
+// Cost of an amount from one offer (what the dinner uses), or null if the units do not fit.
+function offerCost(o, amount) {
+  if (amount.pk) return o.each;
+  if (amount.g && o.perKg) return (o.perKg * amount.g) / 1000;
+  if (amount.stk && o.perStk) return o.perStk * amount.stk;
+  if (amount.stk && o.perKg) return (o.perKg * amount.stk * 60) / 1000; // eggs sold by weight: ~60 g each
+  return null;
 }
 
-// Cheapest way to buy at least `need` of an ingredient in one chain (whole packages).
-function buyCost(products, need, chain) {
+function normalCost(id, amount) {
+  const n = INGREDIENTS[id].normal;
+  if (amount.pk) return n.pk != null ? n.pk : null;
+  if (amount.g && n.kg != null) return (n.kg * amount.g) / 1000;
+  if (amount.stk && n.stk != null) return n.stk * amount.stk;
+  if (amount.stk && n.kg != null) return (n.kg * amount.stk * 60) / 1000;
+  return null;
+}
+
+// Cheapest way to get an ingredient: the best fitting offer (optionally in one chain), else the everyday price.
+export function bestFor(id, amount, chain = null) {
   let best = null;
-  for (const p of products) {
-    if (p.chain !== chain) continue;
-    let count = null;
-    if (need.pk) count = need.pk;
-    else if (need.g && p.size && p.size.g) count = Math.max(1, Math.ceil(need.g / p.size.g - 0.05));
-    else if (need.stk && p.size && p.size.stk) count = Math.max(1, Math.ceil(need.stk / p.size.stk));
-    if (count == null) continue;
-    const cost = count * p.price;
-    if (!best || cost < best.cost) best = { cost, count, product: p };
+  for (const o of offersFor(id)) {
+    if (chain && o.chain !== chain) continue;
+    const c = offerCost(o, amount);
+    if (c != null && (!best || c < best.cost)) best = { cost: c, offer: o };
   }
-  return best;
+  const normal = normalCost(id, amount);
+  if (best && normal != null && best.cost > normal * 1.15) best = null; // an "offer" dearer than everyday price is no help
+  return best || { cost: normal ?? 0, offer: null, estimate: true };
 }
 
 function scaled(amount, k) {
@@ -81,69 +76,36 @@ function scaled(amount, k) {
 
 const scale = () => settings().portions / 4;
 
-// Price a dinner: best single chain, plus cheapest per ingredient across chains.
-// With `atChain`, the dinner is priced in that chain (the week's shopping store).
-export function priceRecipe(recipe, atChain = null) {
+export function priceRecipe(recipe, chain = null) {
   const k = scale();
-  const chains = chainsInData().filter(allowed);
-  const lines = recipe.items.map(([id, a]) => ({ id, amount: scaled(parseAmount(a), k) }));
-  const byChain = {};
-  for (const c of chains) {
-    let total = 0;
-    let missing = 0;
-    let offers = 0;
-    for (const l of lines) {
-      const b = usedCost(DATA[l.id] || [], l.amount, c);
-      if (b) { total += b.cost; if (b.product.offer) offers++; } else missing++;
-    }
-    byChain[c] = { total, missing, offers };
-  }
-  const complete = Object.entries(byChain).filter(([, v]) => v.missing === 0).sort((a, b) => a[1].total - b[1].total);
-
-  let mixed = 0;
-  let mixedMissing = 0;
-  const one = complete[0] ? { chain: complete[0][0], total: complete[0][1].total, offers: complete[0][1].offers } : null;
-  const fixed = atChain || (settings().oneStore && one ? one.chain : null);
-  const detail = lines.map((l) => {
-    let best = null;
-    for (const c of fixed ? [fixed] : chains) {
-      const b = usedCost(DATA[l.id] || [], l.amount, c);
-      if (b && (!best || b.cost < best.cost)) best = b;
-    }
-    if (best) mixed += best.cost; else mixedMissing++;
-    return { ...l, best };
+  const detail = recipe.items.map(([id, a]) => {
+    const amount = scaled(parseAmount(a), k);
+    return { id, amount, raw: a, ...bestFor(id, amount, chain) };
   });
-
-  let total;
-  if (fixed) total = mixedMissing === 0 ? mixed : null;
-  else total = mixedMissing === 0 ? mixed : (one ? one.total : null);
+  const total = detail.reduce((s, d) => s + d.cost, 0);
+  const normal = recipe.items.reduce((s, [id, a]) => s + (normalCost(id, scaled(parseAmount(a), k)) || 0), 0);
   return {
-    recipe, detail, one, chain: fixed, missing: mixedMissing,
-    total, perPortion: total != null ? total / settings().portions : null,
-    offers: detail.filter((d) => d.best && d.best.product.offer).length,
-    ranking: complete.map(([chain, v]) => ({ chain, total: v.total })),
+    recipe, detail, total, normal,
+    saved: Math.max(0, normal - total),
+    perPortion: total / settings().portions,
+    offers: detail.filter((d) => d.offer).length,
   };
 }
 
-export function priceAll() {
-  return RECIPES.map((r) => priceRecipe(r)).filter((r) => r.total != null).sort((a, b) => a.total - b.total);
+export function priceAll(chain = null) {
+  return RECIPES.map((r) => priceRecipe(r, chain)).sort((a, b) => a.total - b.total);
 }
 
 // A week of dinners: cheapest first, but not the same kind of protein two days in a row.
-export function makePlan(days = 7, { shuffle = false, keep = {} } = {}) {
+export function makePlan(days = 7, { shuffle = false } = {}) {
   let ranked = priceAll();
-  if (shuffle) {
-    // Pick among the cheapest dinners with some randomness so "Ny meny" gives a different week.
-    ranked = ranked.map((r, i) => ({ r, w: i + Math.random() * 8 })).sort((a, b) => a.w - b.w).map((x) => x.r);
-  }
+  if (shuffle) ranked = ranked.map((r, i) => ({ r, w: i + Math.random() * 8 })).sort((a, b) => a.w - b.w).map((x) => x.r);
   const plan = [];
-  const used = new Set(Object.values(keep));
+  const used = new Set();
   for (let d = 0; d < days; d++) {
-    if (keep[d]) { plan.push(keep[d]); continue; }
-    const prevKind = plan[d - 1] && RECIPES.find((r) => r.id === plan[d - 1])?.kind;
+    const prevKind = plan[d - 1] && RECIPES.find((r) => r.id === plan[d - 1]).kind;
     const pick = ranked.find((r) => !used.has(r.recipe.id) && r.recipe.kind !== prevKind)
-      || ranked.find((r) => !used.has(r.recipe.id))
-      || ranked[d % Math.max(1, ranked.length)];
+      || ranked.find((r) => !used.has(r.recipe.id));
     if (!pick) break;
     used.add(pick.recipe.id);
     plan.push(pick.recipe.id);
@@ -151,13 +113,12 @@ export function makePlan(days = 7, { shuffle = false, keep = {} } = {}) {
   return plan;
 }
 
-// Alternatives for one day: the cheapest dinners not already in the plan.
-export function alternatives(plan, day, n = 8) {
+export function alternatives(plan, n = 10) {
   const inPlan = new Set(plan);
   return priceAll().filter((r) => !inPlan.has(r.recipe.id)).slice(0, n);
 }
 
-// Shopping list for the whole plan. Returns { chain?, groups: [{chain, lines, total}], total }
+// What to buy for the whole week. With oneStore, the chain whose offers make the week cheapest.
 export function shoppingList(plan) {
   const k = scale();
   const need = {};
@@ -170,48 +131,40 @@ export function shoppingList(plan) {
       for (const key of Object.keys(amt)) n[key] = (n[key] || 0) + amt[key];
     });
   });
-  // An ingredient needed both as packages and by weight: buy by weight.
   Object.values(need).forEach((n) => { if (n.pk && (n.g || n.stk)) delete n.pk; });
 
-  const chains = chainsInData().filter(allowed);
+  const buyLine = (id, chain) => {
+    const amount = need[id];
+    const b = bestFor(id, amount, chain);
+    let count = 1;
+    let cost = b.cost;
+    if (b.offer && b.offer.size) {
+      const o = b.offer;
+      if (amount.g && o.size.kg) count = Math.max(1, Math.ceil(amount.g / 1000 / o.size.kg - 0.05));
+      else if (amount.stk && o.size.stk) count = Math.max(1, Math.ceil(amount.stk / o.size.stk));
+      cost = count * o.each;
+    }
+    return { id, need: amount, offer: b.offer, count, cost, estimate: !b.offer };
+  };
+
   const ids = Object.keys(need);
-
-  const line = (id, b) => ({ id, need: need[id], buy: b });
-
+  let chain = null;
   if (settings().oneStore) {
+    const chains = [...new Set(OFFERS.map((o) => o.chain))].filter(allowed);
     let best = null;
     for (const c of chains) {
-      let total = 0;
-      let covered = 0;
-      const lines = ids.map((id) => {
-        const b = buyCost(DATA[id] || [], need[id], c);
-        if (b) { total += b.cost; covered++; }
-        return line(id, b);
-      });
-      if (!best || covered > best.covered || (covered === best.covered && total < best.total)) {
-        best = { chain: c, total, covered, lines };
-      }
+      const total = ids.reduce((s, id) => s + buyLine(id, c).cost, 0);
+      if (!best || total < best.total) best = { chain: c, total };
     }
-    if (!best) return { groups: [], total: 0 };
-    const missing = best.lines.filter((l) => !l.buy);
-    return { chain: best.chain, total: best.total, groups: [{ chain: best.chain, lines: best.lines.filter((l) => l.buy), total: best.total }], missing };
+    chain = best ? best.chain : null;
   }
-
+  const lines = ids.map((id) => buyLine(id, chain));
   const groups = {};
-  const missing = [];
-  let total = 0;
-  ids.forEach((id) => {
-    let best = null;
-    let bestChain = null;
-    for (const c of chains) {
-      const b = buyCost(DATA[id] || [], need[id], c);
-      if (b && (!best || b.cost < best.cost)) { best = b; bestChain = c; }
-    }
-    if (!best) { missing.push(line(id, null)); return; }
-    const g = groups[bestChain] || (groups[bestChain] = { chain: bestChain, lines: [], total: 0 });
-    g.lines.push(line(id, best));
-    g.total += best.cost;
-    total += best.cost;
+  lines.forEach((l) => {
+    const key = l.offer ? l.offer.chain : '_';
+    (groups[key] || (groups[key] = { chain: l.offer ? l.offer.chain : null, lines: [], total: 0 })).lines.push(l);
+    groups[key].total += l.cost;
   });
-  return { total, groups: Object.values(groups).sort((a, b) => b.lines.length - a.lines.length), missing };
+  const sorted = Object.values(groups).sort((a, b) => (a.chain ? 0 : 1) - (b.chain ? 0 : 1) || b.lines.length - a.lines.length);
+  return { chain, total: lines.reduce((s, l) => s + l.cost, 0), groups: sorted };
 }

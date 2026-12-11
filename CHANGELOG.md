@@ -1,5 +1,13 @@
 # Endringslogg
 
+## [0.2.0]
+- Nytt, fargerikt utseende med varme farger, ikoner for hver middag og en ny bunnmeny.
+- Tilbudene hentes nå fra kundeavisene til alle de store kjedene (via Mattilbud) i stedet for Kassalapp.
+  Ingen API-nøkkel trengs lenger.
+- Velg område under Innstillinger (Oslo, Bergen, Trondheim m.fl.).
+- Middagene regnes ut fra ukens tilbud. Varer som ikke er på tilbud regnes med vanlig lavpris.
+- Tilbud: sorter på størst rabatt, billigst per kilo eller lavest pris.
+
 ## [0.1.0]
 - Første versjon av Gisle.
 - **Middag:** ukemeny med de billigste middagene, beregnet fra dagens priser. Trykk på en dag for

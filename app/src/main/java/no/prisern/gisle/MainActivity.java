@@ -2,7 +2,6 @@ package no.prisern.gisle;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.net.Uri;
@@ -32,9 +31,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
-        int bg = night ? Color.parseColor("#101412") : Color.parseColor("#F6F8F5");
+        int bg = Color.parseColor("#FFF4E8"); // the app always uses its colourful light theme
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(bg);
@@ -61,7 +58,7 @@ public class MainActivity extends Activity {
             WindowInsetsController c = getWindow().getInsetsController();
             if (c != null) {
                 int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                c.setSystemBarsAppearance(night ? 0 : mask, mask);
+                c.setSystemBarsAppearance(mask, mask);
             }
         }
 

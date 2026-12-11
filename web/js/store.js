@@ -16,7 +16,7 @@ export function save(key, value) {
 export function remove(key) { localStorage.removeItem(PREFIX + key); }
 
 const DEFAULT_SETTINGS = {
-  apiKey: '',
+  area: 'Oslo',      // where to look for flyers (chains' offers can differ by region)
   portions: 4,
   chains: null,      // null = all chains; otherwise list of chain ids the user shops in
   oneStore: true,    // shopping list in one store (true) or cheapest per item (false)
@@ -24,25 +24,3 @@ const DEFAULT_SETTINGS = {
 
 export function settings() { return { ...DEFAULT_SETTINGS, ...load('settings', {}) }; }
 export function saveSettings(patch) { const s = { ...settings(), ...patch }; save('settings', s); return s; }
-
-// Cached search results: { term: { ts, items } }. Old entries are dropped when storage is full.
-export function cacheGet(term, maxAgeMs) {
-  const c = load('cache:' + term, null);
-  if (!c || Date.now() - c.ts > maxAgeMs) return null;
-  return c.items;
-}
-
-export function cachePut(term, items) {
-  if (save('cache:' + term, { ts: Date.now(), items })) return;
-  clearCache();
-  save('cache:' + term, { ts: Date.now(), items });
-}
-
-export function cacheAge(term) {
-  const c = load('cache:' + term, null);
-  return c ? c.ts : 0;
-}
-
-export function clearCache() {
-  Object.keys(localStorage).filter((k) => k.startsWith(PREFIX + 'cache:')).forEach((k) => localStorage.removeItem(k));
-}
