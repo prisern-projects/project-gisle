@@ -4,6 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Gisle</title>
+  <script>
+    try {
+      var t = (JSON.parse(localStorage.getItem('gisle.settings') || '{}').theme) || 'light';
+      if (t === 'auto') t = (window.AndroidApp && AndroidApp.systemDark ? AndroidApp.systemDark() : matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+      document.documentElement.dataset.theme = t;
+    } catch (e) {}
+  </script>
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>

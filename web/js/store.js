@@ -16,6 +16,7 @@ export function save(key, value) {
 export function remove(key) { localStorage.removeItem(PREFIX + key); }
 
 const DEFAULT_SETTINGS = {
+  theme: 'light',   // light | dark | auto (follow the phone)
   area: 'Oslo',      // where to look for flyers (chains' offers can differ by region)
   portions: 4,
   chains: null,      // null = all chains; otherwise list of chain ids the user shops in

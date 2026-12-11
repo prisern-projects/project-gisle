@@ -54,13 +54,7 @@ public class MainActivity extends Activity {
             return insets.consumeSystemWindowInsets();
           }
         });
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController c = getWindow().getInsetsController();
-            if (c != null) {
-                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                c.setSystemBarsAppearance(mask, mask);
-            }
-        }
+        applyBars(false);
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -97,6 +91,30 @@ public class MainActivity extends Activity {
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
         else web.loadUrl(START_URL);
+    }
+
+    @SuppressWarnings("deprecation")
+    void applyBars(boolean dark) {
+        int bg = Color.parseColor(dark ? "#1C1230" : "#FFF4E8");
+        getWindow().getDecorView().setBackgroundColor(bg);
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(bg);
+        if (web != null) {
+            web.setBackgroundColor(bg);
+            if (web.getParent() instanceof android.view.View) ((android.view.View) web.getParent()).setBackgroundColor(bg);
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController c = getWindow().getInsetsController();
+            if (c != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                c.setSystemBarsAppearance(dark ? 0 : mask, mask);
+            }
+        } else {
+            android.view.View d = getWindow().getDecorView();
+            int f = d.getSystemUiVisibility();
+            f = dark ? (f & ~android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) : (f | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+            d.setSystemUiVisibility(f);
+        }
     }
 
     /** Serves the bundled web files at https://appassets.androidplatform.net/assets/... */
@@ -158,6 +176,12 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        js("window.onNativeTheme && window.onNativeTheme()");
+    }
+
+    @Override
     protected void onPause() {
         web.onPause();
         super.onPause();
@@ -185,6 +209,13 @@ public class MainActivity extends Activity {
     class Bridge {
         @JavascriptInterface
         public String version() { return BuildConfig.VERSION_NAME; }
+
+        /** true when the phone is in dark mode (the WebView itself always reports light). */
+        @JavascriptInterface
+        public boolean systemDark() {
+            return (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                    == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        }
 
         @JavascriptInterface
         public void checkForUpdates() {
@@ -243,6 +274,15 @@ public class MainActivity extends Activity {
                 js("window.onNativeHttp && window.onNativeHttp(" + JSONObject.quote(id) + "," + status + "," + JSONObject.quote(body) + ")");
               }
             }).start();
+        }
+
+        /** Matches the status bar, navigation bar and window to the page's light or dark theme. */
+        @JavascriptInterface
+        public void setDark(final boolean dark) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() { applyBars(dark); }
+            });
         }
 
         @JavascriptInterface

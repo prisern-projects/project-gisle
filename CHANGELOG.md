@@ -1,5 +1,9 @@
 # Endringslogg
 
+## [0.3.0]
+- Mørk modus: velg Lys, Mørk eller Som telefonen under Innstillinger → Utseende.
+  Den mørke varianten er dyp lilla med de samme varme fargene.
+
 ## [0.2.0]
 - Nytt, fargerikt utseende med varme farger, ikoner for hver middag og en ny bunnmeny.
 - Tilbudene hentes nå fra kundeavisene til alle de store kjedene (via Mattilbud) i stedet for Kassalapp.

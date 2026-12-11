@@ -19,6 +19,20 @@ let loading = null;      // promise while offers are being fetched
 let progress = [0, 0];
 let data = null;         // { ts, area, offers }
 
+// ---------- theme ----------
+
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+const phoneDark = () => (window.AndroidApp && window.AndroidApp.systemDark ? window.AndroidApp.systemDark() : darkQuery.matches);
+function applyTheme() {
+  const t = settings().theme;
+  const dark = t === 'dark' || (t === 'auto' && phoneDark());
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  if (window.AndroidApp && window.AndroidApp.setDark) window.AndroidApp.setDark(dark);
+}
+darkQuery.addEventListener('change', applyTheme);
+window.onNativeTheme = applyTheme;
+applyTheme();
+
 // ---------- formatting ----------
 
 function kr(v, dec = 0) {
@@ -319,6 +333,13 @@ function renderInnstillinger() {
   const s = settings();
   view.innerHTML = `
     <div class="card">
+      <h3>🌙 Utseende</h3>
+      <div class="themes">
+        ${[['light', '☀️', 'Lys'], ['dark', '🌙', 'Mørk'], ['auto', '📱', 'Som telefonen']].map(([v, i, t]) =>
+          `<button class="theme-btn${s.theme === v ? ' on' : ''}" data-theme-pick="${v}"><span>${i}</span>${t}</button>`).join('')}
+      </div>
+    </div>
+    <div class="card">
       <h3>📍 Område</h3>
       <p class="muted small">Kundeavisene kan variere litt mellom landsdeler.</p>
       <select id="area">${AREAS.map((a) => `<option${a.name === s.area ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
@@ -375,8 +396,9 @@ document.querySelector('nav').addEventListener('click', (ev) => {
 });
 
 view.addEventListener('click', async (ev) => {
-  const t = ev.target.closest('[data-act],[data-day],[data-chain-filter],[data-sort],[data-check],[data-portions],[data-q]');
+  const t = ev.target.closest('[data-theme-pick],[data-act],[data-day],[data-chain-filter],[data-sort],[data-check],[data-portions],[data-q]');
   if (!t) return;
+  if (t.dataset.themePick) { saveSettings({ theme: t.dataset.themePick }); applyTheme(); return renderInnstillinger(); }
   if (t.dataset.q) { ev.preventDefault(); compareQuery = t.dataset.q; return renderSammenlign(); }
   if (t.dataset.day) return showRecipe(Number(t.dataset.day));
   if (t.dataset.chainFilter !== undefined) { offerChain = t.dataset.chainFilter || null; return renderTilbud(); }
