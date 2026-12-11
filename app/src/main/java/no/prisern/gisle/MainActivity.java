@@ -36,7 +36,7 @@ public class MainActivity extends Activity {
 
         boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
-        int bg = night ? Color.parseColor("#14110E") : Color.parseColor("#FAF6F1");
+        int bg = night ? Color.parseColor("#101412") : Color.parseColor("#F6F8F5");
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(bg);
@@ -169,6 +169,48 @@ public class MainActivity extends Activity {
                 }
                 js("window.onNativeUpdateResult && window.onNativeUpdateResult(" + JSONObject.quote(result.status) + ")");
             });
+        }
+
+        /**
+         * GET request done natively (no CORS limits in the WebView). The answer arrives as
+         * window.onNativeHttp(id, status, body); status 0 means no connection.
+         */
+        @JavascriptInterface
+        public void http(String id, String url, String headersJson) {
+            new Thread(() -> {
+                int status = 0;
+                String body = "";
+                java.net.HttpURLConnection c = null;
+                try {
+                    c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                    c.setConnectTimeout(15000);
+                    c.setReadTimeout(30000);
+                    c.setRequestProperty("Accept", "application/json");
+                    c.setRequestProperty("User-Agent", "Gisle/" + BuildConfig.VERSION_NAME);
+                    if (headersJson != null && !headersJson.isEmpty()) {
+                        JSONObject h = new JSONObject(headersJson);
+                        java.util.Iterator<String> keys = h.keys();
+                        while (keys.hasNext()) { String k = keys.next(); c.setRequestProperty(k, h.getString(k)); }
+                    }
+                    status = c.getResponseCode();
+                    java.io.InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+                    if (in != null) {
+                        try (java.io.InputStream is = in) {
+                            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = is.read(buf)) > 0) bo.write(buf, 0, n);
+                            body = bo.toString("UTF-8");
+                        }
+                    }
+                } catch (Exception e) {
+                    status = 0;
+                    body = String.valueOf(e.getMessage());
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+                js("window.onNativeHttp && window.onNativeHttp(" + JSONObject.quote(id) + "," + status + "," + JSONObject.quote(body) + ")");
+            }).start();
         }
 
         @JavascriptInterface
