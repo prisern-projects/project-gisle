@@ -19,8 +19,6 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.window.OnBackInvokedDispatcher;
 
-import androidx.webkit.WebViewAssetLoader;
-
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
@@ -46,7 +44,9 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         // Keep the page clear of the status bar / navigation bar (edge-to-edge on Android 15+).
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
+        root.setOnApplyWindowInsetsListener(new android.view.View.OnApplyWindowInsetsListener() {
+          @Override
+          public WindowInsets onApplyWindowInsets(android.view.View v, WindowInsets insets) {
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 v.setPadding(i.left, i.top, i.right, i.bottom);
@@ -55,6 +55,7 @@ public class MainActivity extends Activity {
             v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets.consumeSystemWindowInsets();
+          }
         });
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController c = getWindow().getInsetsController();
@@ -72,14 +73,10 @@ public class MainActivity extends Activity {
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setTextZoom(100);
 
-        final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
-                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
-                .build();
-
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return loader.shouldInterceptRequest(request.getUrl());
+                return asset(request.getUrl());
             }
 
             @Override
@@ -96,19 +93,46 @@ public class MainActivity extends Activity {
 
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, new android.window.OnBackInvokedCallback() {
+                        @Override public void onBackInvoked() { handleBack(); }
+                    });
         }
 
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
         else web.loadUrl(START_URL);
     }
 
+    /** Serves the bundled web files at https://appassets.androidplatform.net/assets/... */
+    private WebResourceResponse asset(Uri u) {
+        if (!"appassets.androidplatform.net".equals(u.getHost())) return null;
+        String path = u.getPath();
+        if (path == null || !path.startsWith("/assets/")) return null;
+        path = path.substring("/assets/".length());
+        String mime = "application/octet-stream";
+        if (path.endsWith(".html")) mime = "text/html";
+        else if (path.endsWith(".js")) mime = "text/javascript";
+        else if (path.endsWith(".css")) mime = "text/css";
+        else if (path.endsWith(".svg")) mime = "image/svg+xml";
+        else if (path.endsWith(".png")) mime = "image/png";
+        else if (path.endsWith(".json")) mime = "application/json";
+        try {
+            return new WebResourceResponse(mime, "UTF-8", getAssets().open(path));
+        } catch (java.io.IOException e) {
+            WebResourceResponse r = new WebResourceResponse("text/plain", "UTF-8", null);
+            r.setStatusCodeAndReasonPhrase(404, "Not Found");
+            return r;
+        }
+    }
+
     private void handleBack() {
         // Let the page close an open photo / sheet first, then go back in history.
-        web.evaluateJavascript("window.onNativeBack ? window.onNativeBack() : false", value -> {
-            if ("true".equals(value)) return;
-            if (web.canGoBack()) web.goBack();
-            else moveTaskToBack(true);
+        web.evaluateJavascript("window.onNativeBack ? window.onNativeBack() : false", new android.webkit.ValueCallback<String>() {
+            @Override
+            public void onReceiveValue(String value) {
+                if ("true".equals(value)) return;
+                if (web.canGoBack()) web.goBack();
+                else moveTaskToBack(true);
+            }
         });
     }
 
@@ -125,9 +149,12 @@ public class MainActivity extends Activity {
         // Look for a new version when the app is opened (at most every 15 minutes).
         if (System.currentTimeMillis() - lastUpdateCheck > 15 * 60 * 1000) {
             lastUpdateCheck = System.currentTimeMillis();
-            Updater.check(this, result -> {
-                if ("available".equals(result.status)) {
-                    js("window.onNativeUpdate && window.onNativeUpdate(" + JSONObject.quote(result.version) + ")");
+            Updater.check(this, new Updater.Callback() {
+                @Override
+                public void done(Updater.Result result) {
+                    if ("available".equals(result.status)) {
+                        js("window.onNativeUpdate && window.onNativeUpdate(" + JSONObject.quote(result.version) + ")");
+                    }
                 }
             });
         }
@@ -151,8 +178,10 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    void js(String code) {
-        runOnUiThread(() -> web.evaluateJavascript(code, null));
+    void js(final String code) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() { web.evaluateJavascript(code, null); }
+        });
     }
 
     /** Methods callable from JavaScript as window.AndroidApp.* */
@@ -163,11 +192,14 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void checkForUpdates() {
             lastUpdateCheck = System.currentTimeMillis();
-            Updater.check(MainActivity.this, result -> {
-                if ("available".equals(result.status)) {
-                    js("window.onNativeUpdate && window.onNativeUpdate(" + JSONObject.quote(result.version) + ")");
+            Updater.check(MainActivity.this, new Updater.Callback() {
+                @Override
+                public void done(Updater.Result result) {
+                    if ("available".equals(result.status)) {
+                        js("window.onNativeUpdate && window.onNativeUpdate(" + JSONObject.quote(result.version) + ")");
+                    }
+                    js("window.onNativeUpdateResult && window.onNativeUpdateResult(" + JSONObject.quote(result.status) + ")");
                 }
-                js("window.onNativeUpdateResult && window.onNativeUpdateResult(" + JSONObject.quote(result.status) + ")");
             });
         }
 
@@ -176,8 +208,10 @@ public class MainActivity extends Activity {
          * window.onNativeHttp(id, status, body); status 0 means no connection.
          */
         @JavascriptInterface
-        public void http(String id, String url, String headersJson) {
-            new Thread(() -> {
+        public void http(final String id, final String url, final String headersJson) {
+            new Thread(new Runnable() {
+              @Override
+              public void run() {
                 int status = 0;
                 String body = "";
                 java.net.HttpURLConnection c = null;
@@ -210,6 +244,7 @@ public class MainActivity extends Activity {
                     if (c != null) c.disconnect();
                 }
                 js("window.onNativeHttp && window.onNativeHttp(" + JSONObject.quote(id) + "," + status + "," + JSONObject.quote(body) + ")");
+              }
             }).start();
         }
 

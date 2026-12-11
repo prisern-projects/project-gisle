@@ -38,8 +38,10 @@ final class Updater {
 
     private Updater() { }
 
-    static void check(Activity a, Callback cb) {
-        new Thread(() -> {
+    static void check(final Activity a, final Callback cb) {
+        new Thread(new Runnable() {
+          @Override
+          public void run() {
             Result r;
             try {
                 JSONObject rel = new JSONObject(get("https://api.github.com/repos/" + BuildConfig.UPDATE_REPO + "/releases/latest"));
@@ -61,11 +63,14 @@ final class Updater {
                 r = new Result("offline", "");
             }
             final Result res = r;
-            a.runOnUiThread(() -> cb.done(res));
+            a.runOnUiThread(new Runnable() {
+                @Override public void run() { cb.done(res); }
+            });
+          }
         }).start();
     }
 
-    static void install(Activity a) {
+    static void install(final Activity a) {
         if (latestApkUrl == null) { toast(a, "Ingen oppdatering funnet ennå – trykk «Se etter oppdateringer»"); return; }
         if (installing) { toast(a, "Oppdateringen lastes allerede ned…"); return; }
         if (!a.getPackageManager().canRequestPackageInstalls()) {
@@ -75,7 +80,9 @@ final class Updater {
         }
         installing = true;
         toast(a, "Laster ned versjon " + latestVersion + "…");
-        new Thread(() -> {
+        new Thread(new Runnable() {
+          @Override
+          public void run() {
             PackageInstaller.Session session = null;
             try {
                 PackageInstaller pi = a.getPackageManager().getPackageInstaller();
@@ -107,11 +114,14 @@ final class Updater {
             } finally {
                 installing = false;
             }
+          }
         }).start();
     }
 
-    private static void toast(Activity a, String msg) {
-        a.runOnUiThread(() -> Toast.makeText(a, msg, Toast.LENGTH_LONG).show());
+    private static void toast(final Activity a, final String msg) {
+        a.runOnUiThread(new Runnable() {
+            @Override public void run() { Toast.makeText(a, msg, Toast.LENGTH_LONG).show(); }
+        });
     }
 
     private static HttpURLConnection open(String url) throws Exception {
